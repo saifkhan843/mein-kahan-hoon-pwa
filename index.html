@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ur" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>میں کہاں ہوں (آف لائن)</title>
+<style>
+body{font-family:sans-serif;max-width:32rem;margin:auto;padding:1rem;line-height:1.8}
+button,input,select,a.b{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.3rem 0;display:block;text-align:center}
+#card{font-size:1.7rem;border:2px solid;padding:1rem;margin:1rem 0}
+</style>
+<h1>میں کہاں ہوں؟</h1>
+<p id="me">GPS تلاش ہو رہا ہے…</p>
+<a class="b" id="sms">اپنی لوکیشن SMS کریں</a>
+
+<h2>جگہ محفوظ کریں</h2>
+<input id="name" placeholder="جگہ کا نام">
+<input id="coords" dir="ltr" placeholder="lat, lon (خالی = موجودہ جگہ)">
+<button id="save">محفوظ کریں</button>
+
+<h2>کہاں جانا ہے؟</h2>
+<button id="mic">🎤 جگہ کا نام بولیں (انٹرنیٹ چاہیے)</button>
+<p id="heard"></p>
+<select id="list"></select>
+<label>ابتدائی کرایہ (روپے)<input id="base" type="number" value="100"></label>
+<label>فی کلومیٹر (روپے)<input id="per" type="number" value="40"></label>
+<div id="info"></div>
+<div id="card" hidden></div>
+<button id="say" hidden>آواز سنیں</button>
+
+<script>
+const $ = id => document.getElementById(id);
+let pos = null;
+let places = [];
+try { places = JSON.parse(localStorage.getItem("places")) || []; } catch (e) {}
+
+function distance(a, b) {
+  const r = Math.PI / 180;
+  const h = Math.sin((b.lat - a.lat) * r / 2) ** 2 +
+    Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lon - a.lon) * r / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+function direction(a, b) {
+  const r = Math.PI / 180, d = (b.lon - a.lon) * r;
+  const y = Math.sin(d) * Math.cos(b.lat * r);
+  const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos(d);
+  const deg = (Math.atan2(y, x) / r + 360) % 360;
+  return ["شمال","شمال مشرق","مشرق","جنوب مشرق","جنوب","جنوب مغرب","مغرب","شمال مغرب"][Math.round(deg / 45) % 8];
+}
+function list() {
+  $("list").replaceChildren(new Option("منتخب کریں", ""), ...places.map((p, i) => new Option(p.name, i)));
+}
+function show() {
+  const p = places[$("list").value];
+  const ok = $("list").value !== "" && p;
+  $("card").hidden = $("say").hidden = !ok;
+  $("info").textContent = "";
+  if (!ok) return;
+  $("card").textContent = `بھائی، مجھے ${p.name} جانا ہے۔ / وروره، زه ${p.name} ته ځم.`;
+  if (!pos) return;
+  const km = distance(pos, p);
+  const fare = Math.round((+$("base").value + +$("per").value * km) / 10) * 10;
+  $("info").textContent = `سیدھا فاصلہ ${km.toFixed(1)} کلومیٹر، سمت ${direction(pos, p)}۔ کم از کم اندازاً کرایہ ${fare} روپے (سڑک لمبی ہو سکتی ہے)۔`;
+}
+$("save").onclick = () => {
+  const name = $("name").value.trim();
+  const t = $("coords").value.trim();
+  const [lat, lon] = t ? t.split(",").map(Number) : pos ? [pos.lat, pos.lon] : [];
+  if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) return alert("نام اور درست لوکیشن ضروری ہے");
+  places.push({name, lat, lon});
+  try { localStorage.setItem("places", JSON.stringify(places)); } catch (e) {}
+  $("name").value = $("coords").value = "";
+  list();
+};
+$("list").onchange = $("base").oninput = $("per").oninput = show;
+$("say").onclick = () => {
+  talk($("card").textContent.split(" / ")[0] + " " + $("info").textContent);
+};
+function talk(text) {
+  if (!window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "ur-PK";
+  speechSynthesis.speak(u);
+}
+$("mic").onclick = () => {
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!R) return $("heard").textContent = "اس براؤزر میں آواز سننا دستیاب نہیں۔ فہرست سے چنیں۔";
+  const r = new R();
+  r.lang = "ur-PK";
+  r.onresult = e => {
+    const said = e.results[0][0].transcript.trim().toLowerCase();
+    const i = places.findIndex(p => said.includes(p.name.toLowerCase()));
+    $("heard").textContent = "آپ نے کہا: " + said;
+    if (i < 0) return talk("یہ جگہ محفوظ نہیں ہے۔");
+    $("list").value = i;
+    show();
+    talk($("card").textContent.split(" / ")[0] + " " + $("info").textContent);
+  };
+  r.onerror = () => $("heard").textContent = "آواز نہیں سنی گئی۔ انٹرنیٹ اور مائیک چیک کریں۔";
+  r.start();
+};
+navigator.geolocation.watchPosition(g => {
+  pos = {lat: g.coords.latitude, lon: g.coords.longitude};
+  const at = `${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)}`;
+  $("me").textContent = `آپ یہاں ہیں: ${at} (±${Math.round(g.coords.accuracy)} میٹر)`;
+  $("sms").href = "sms:?body=" + encodeURIComponent("میں یہاں ہوں: https://maps.google.com/?q=" + at.replace(" ", ""));
+  show();
+}, () => $("me").textContent = "GPS نہیں ملا۔ لوکیشن آن کریں اور کھلی جگہ میں جائیں۔", {enableHighAccuracy: true});
+list();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</html>
